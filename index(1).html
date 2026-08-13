@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Space War</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050816;font-family:Arial,sans-serif;touch-action:none}
+body{position:fixed;inset:0}
+canvas{display:block;width:100vw;height:100vh;background:#050816}
+#info{position:fixed;top:10px;left:10px;z-index:5;color:#fff;font-size:18px;font-weight:bold;text-shadow:0 2px 4px #000;pointer-events:none}
+#controller{position:fixed;left:20px;bottom:18px;width:165px;height:165px;z-index:10}
+.move{position:absolute;width:58px;height:58px;border:2px solid #777;border-radius:50%;background:#eee;color:#222;font-size:24px;font-weight:bold;touch-action:none;user-select:none}
+.move:active,#fire:active{background:#aaa}
+.up{left:53px;top:0}.down{left:53px;bottom:0}.left{left:0;top:53px}.right{right:0;top:53px}
+#fire{position:fixed;right:25px;bottom:28px;width:95px;height:95px;border:3px solid #777;border-radius:50%;background:#eee;color:#222;font-size:18px;font-weight:bold;z-index:10;touch-action:none;user-select:none}
+#message{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;text-align:center;background:rgba(5,8,22,.94);color:#fff;font-size:30px}
+#message button{margin-top:15px;padding:12px 28px;border:0;border-radius:10px;font-size:18px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="info">Level: <span id="level">1</span> &nbsp;|&nbsp; Score: <span id="score">0</span></div>
+<div id="controller">
+<button class="move up" data-dx="0" data-dy="-1">▲</button>
+<button class="move left" data-dx="-1" data-dy="0">◀</button>
+<button class="move right" data-dx="1" data-dy="0">▶</button>
+<button class="move down" data-dx="0" data-dy="1">▼</button>
+</div>
+<button id="fire">FIRE</button>
+<div id="message"><div id="messageText"></div></div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const levelEl=document.getElementById("level");
+const scoreEl=document.getElementById("score");
+const message=document.getElementById("message");
+const messageText=document.getElementById("messageText");
+
+let W=0,H=0,level=1,score=0,playing=true;
+let stars=[],bullets=[],enemies=[];
+let moveX=0,moveY=0,fireHeld=false,lastTime=0,shotClock=0;
+
+const player={x:70,y:200,size:32,speed:330};
+
+function resize(){
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=Math.max(1,Math.floor(W*dpr));
+    canvas.height=Math.max(1,Math.floor(H*dpr));
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    player.x=Math.max(10,Math.min(player.x,W-42));
+    player.y=Math.max(45,Math.min(player.y,H-42));
+    createStars();
+}
+
+function createStars(){
+    stars=[];
+    for(let i=0;i<150;i++){
+        stars.push({
+            x:Math.random()*W,
+            y:Math.random()*H,
+            size:Math.random()*2+1,
+            speed:30+Math.random()*110
+        });
+    }
+}
+
+function updateInfo(){
+    levelEl.textContent=level;
+    scoreEl.textContent=score;
+}
+
+function createEnemies(){
+    enemies=[];
+    for(let i=0;i<level+2;i++){
+        enemies.push({
+            x:W+80+i*150,
+            y:60+Math.random()*Math.max(80,H-180),
+            size:32,
+            speed:120+level*45
+        });
+    }
+}
+
+function resetLevel(){
+    player.x=70;
+    player.y=Math.max(60,H/2-16);
+    bullets=[];
+    createEnemies();
+    updateInfo();
+}
+
+function drawSpace(dt){
+    ctx.fillStyle="#050816";
+    ctx.fillRect(0,0,W,H);
+
+    for(const star of stars){
+        star.x-=star.speed*dt;
+        if(star.x<0){
+            star.x=W;
+            star.y=Math.random()*H;
+        }
+        ctx.fillStyle="rgba(255,255,255,.85)";
+        ctx.fillRect(star.x,star.y,star.size,star.size);
+    }
+
+    ctx.fillStyle="#6c3483";
+    ctx.beginPath();
+    ctx.arc(W*.78,H*.18,38,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.strokeStyle="#bb8fce";
+    ctx.lineWidth=4;
+    ctx.beginPath();
+    ctx.ellipse(W*.78,H*.18,60,16,0,0,Math.PI*2);
+    ctx.stroke();
+}
+
+function drawPlayer(){
+    ctx.fillStyle="#3498db";
+    ctx.beginPath();
+    ctx.moveTo(player.x+player.size,player.y+player.size/2);
+    ctx.lineTo(player.x,player.y);
+    ctx.lineTo(player.x,player.y+player.size);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle="#c8edff";
+    ctx.beginPath();
+    ctx.arc(player.x+14,player.y+16,5,0,Math.PI*2);
+    ctx.fill();
+}
+
+function drawBullets(){
+    ctx.fillStyle="#f1c40f";
+    for(const bullet of bullets){
+        ctx.fillRect(bullet.x,bullet.y,bullet.w,bullet.h);
+    }
+}
+
+function drawEnemy(enemy){
+    ctx.fillStyle="#e74c3c";
+    ctx.beginPath();
+    ctx.moveTo(enemy.x,enemy.y+enemy.size/2);
+    ctx.lineTo(enemy.x+enemy.size,enemy.y);
+    ctx.lineTo(enemy.x+enemy.size,enemy.y+enemy.size);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle="#ffb3b3";
+    ctx.beginPath();
+    ctx.arc(enemy.x+22,enemy.y+16,5,0,Math.PI*2);
+    ctx.fill();
+}
+
+function shoot(){
+    if(!playing)return;
+    bullets.push({
+        x:player.x+player.size-2,
+        y:player.y+player.size/2-3,
+        w:18,h:6,speed:650
+    });
+}
+
+function updatePlayer(dt){
+    if(!moveX&&!moveY)return;
+    const length=Math.hypot(moveX,moveY)||1;
+    player.x+=moveX/length*player.speed*dt;
+    player.y+=moveY/length*player.speed*dt;
+    player.x=Math.max(5,Math.min(W-player.size-5,player.x));
+    player.y=Math.max(45,Math.min(H-player.size-5,player.y));
+}
+
+function updateBullets(dt){
+    for(const bullet of bullets) bullet.x+=bullet.speed*dt;
+    bullets=bullets.filter(bullet=>bullet.x<W+30);
+}
+
+function hit(bullet,enemy){
+    return bullet.x<enemy.x+enemy.size &&
+           bullet.x+bullet.w>enemy.x &&
+           bullet.y<enemy.y+enemy.size &&
+           bullet.y+bullet.h>enemy.y;
+}
+
+function updateEnemies(dt){
+    for(const enemy of enemies){
+        enemy.x-=enemy.speed*dt;
+        drawEnemy(enemy);
+
+        if(enemy.x<player.x+player.size &&
+           enemy.x+enemy.size>player.x &&
+           enemy.y<player.y+player.size &&
+           enemy.y+enemy.size>player.y){
+            gameOver();
+            return;
+        }
+
+        if(enemy.x<-enemy.size){
+            gameOver();
+            return;
+        }
+    }
+}
+
+function checkHits(){
+    for(let i=enemies.length-1;i>=0;i--){
+        for(let j=bullets.length-1;j>=0;j--){
+            if(hit(bullets[j],enemies[i])){
+                enemies.splice(i,1);
+                bullets.splice(j,1);
+                score+=10;
+                updateInfo();
+                break;
+            }
+        }
+    }
+
+    if(playing&&enemies.length===0) nextLevel();
+}
+
+function nextLevel(){
+    level++;
+
+    if(level>3){
+        playing=false;
+        moveX=0; moveY=0; fireHeld=false;
+        showMessage("YOU WIN!<br>Final Score: "+score+
+            "<br><button onclick='restart()'>PLAY AGAIN</button>");
+        return;
+    }
+
+    resetLevel();
+}
+
+function gameOver(){
+    if(!playing)return;
+    playing=false;
+    moveX=0; moveY=0; fireHeld=false;
+    showMessage("GAME OVER<br>Score: "+score+
+        "<br><button onclick='restart()'>RESTART</button>");
+}
+
+function showMessage(text){
+    messageText.innerHTML=text;
+    message.style.display="flex";
+}
+
+function restart(){
+    level=1;
+    score=0;
+    playing=true;
+    message.style.display="none";
+    resetLevel();
+}
+
+/* Touch controls */
+document.querySelectorAll(".move").forEach(button=>{
+    const dx=Number(button.dataset.dx);
+    const dy=Number(button.dataset.dy);
+
+    button.addEventListener("pointerdown",event=>{
+        event.preventDefault();
+        moveX=dx; moveY=dy;
+        if(button.setPointerCapture) button.setPointerCapture(event.pointerId);
+    });
+
+    button.addEventListener("pointerup",event=>{
+        event.preventDefault();
+        if(moveX===dx&&moveY===dy){
+            moveX=0; moveY=0;
+        }
+    });
+
+    button.addEventListener("pointercancel",()=>{
+        moveX=0; moveY=0;
+    });
+});
+
+/* Fire */
+const fire=document.getElementById("fire");
+
+fire.addEventListener("pointerdown",event=>{
+    event.preventDefault();
+    fireHeld=true;
+    shotClock=0;
+    if(fire.setPointerCapture) fire.setPointerCapture(event.pointerId);
+});
+
+fire.addEventListener("pointerup",event=>{
+    event.preventDefault();
+    fireHeld=false;
+});
+
+fire.addEventListener("pointercancel",()=>fireHeld=false);
+
+/* Keyboard */
+const keys={};
+
+document.addEventListener("keydown",event=>{
+    keys[event.key]=true;
+    if(event.code==="Space"){
+        event.preventDefault();
+        fireHeld=true;
+    }
+    setKeyboardMove();
+});
+
+document.addEventListener("keyup",event=>{
+    keys[event.key]=false;
+    if(event.code==="Space") fireHeld=false;
+    setKeyboardMove();
+});
+
+function setKeyboardMove(){
+    let x=0,y=0;
+    if(keys.ArrowLeft||keys.a)x--;
+    if(keys.ArrowRight||keys.d)x++;
+    if(keys.ArrowUp||keys.w)y--;
+    if(keys.ArrowDown||keys.s)y++;
+    moveX=x; moveY=y;
+}
+
+/* Landscape */
+async function requestLandscape(){
+    try{
+        if(screen.orientation&&screen.orientation.lock){
+            await screen.orientation.lock("landscape");
+        }
+    }catch(error){}
+}
+
+window.addEventListener("resize",resize);
+window.addEventListener("orientationchange",()=>setTimeout(resize,100));
+document.addEventListener("pointerdown",requestLandscape,{once:true});
+
+/* Start */
+resize();
+resetLevel();
+updateInfo();
+requestAnimationFrame(loop);
+
+function loop(time){
+    const dt=Math.min((time-lastTime)/1000,0.033)||0;
+    lastTime=time;
+
+    drawSpace(dt);
+
+    if(playing){
+        updatePlayer(dt);
+        updateBullets(dt);
+        shotClock-=dt;
+
+        if(fireHeld&&shotClock<=0){
+            shoot();
+            shotClock=0.16;
+        }
+
+        updateEnemies(dt);
+        checkHits();
+    }
+
+    drawBullets();
+    drawPlayer();
+
+    requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
